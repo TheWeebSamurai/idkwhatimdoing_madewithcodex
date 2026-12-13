@@ -1,11 +1,11 @@
 package agent
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -145,9 +145,14 @@ func start(c Config, a protocol.Allocation) {
 	running[a.ID] = cmd
 	report(c, a.ID, "running", "")
 	go func() {
-		b, _ := io.ReadAll(out)
-		if len(b) > 0 {
-			report(c, a.ID, "running", string(b))
+		scanner := bufio.NewScanner(out)
+		// Permit a single log line up to 1 MiB without silently truncating it.
+		scanner.Buffer(make([]byte, 4096), 1024*1024)
+		for scanner.Scan() {
+			report(c, a.ID, "running", scanner.Text()+"\n")
+		}
+		if err := scanner.Err(); err != nil {
+			report(c, a.ID, "error", "log stream: "+err.Error()+"\n")
 		}
 		e := cmd.Wait()
 		delete(running, a.ID)
