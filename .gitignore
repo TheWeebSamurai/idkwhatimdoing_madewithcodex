@@ -1,0 +1,17 @@
+# Go build artifacts
+*.exe
+*.test
+*.out
+/bin/
+/dist/
+/.cache/
+
+# PocketGrid controller and agent state
+/.pocketgrid/
+agent.json
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
