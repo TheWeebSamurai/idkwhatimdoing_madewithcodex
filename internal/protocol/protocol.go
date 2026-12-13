@@ -49,3 +49,26 @@ type HeartbeatRequest struct {
 type DrainRequest struct {
 	Reason string `json:"reason"`
 }
+
+// JobSpec describes a trusted, restartable Termux command. It is intentionally
+// not a container or a security boundary; only trusted operators may submit one.
+type JobSpec struct {
+	ID        string            `json:"id,omitempty"`
+	Name      string            `json:"name"`
+	Command   []string          `json:"command"`
+	Replicas  int               `json:"replicas"`
+	Selector  map[string]string `json:"selector,omitempty"`
+	CreatedAt time.Time         `json:"created_at,omitempty"`
+}
+
+type Allocation struct {
+	ID      string   `json:"id"`
+	JobID   string   `json:"job_id"`
+	Name    string   `json:"name"`
+	Command []string `json:"command"`
+}
+
+type AllocationReport struct {
+	Status string `json:"status"`
+	Log    string `json:"log,omitempty"`
+}

@@ -31,7 +31,62 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/nodes", s.nodes)
 	mux.HandleFunc("POST /v1/nodes/{id}/drain", s.drain)
 	mux.HandleFunc("POST /v1/nodes/{id}/ready", s.ready)
+	mux.HandleFunc("GET /v1/nodes/{id}/allocations", s.allocations)
+	mux.HandleFunc("POST /v1/nodes/{id}/allocations/{allocation}/report", s.report)
+	mux.HandleFunc("GET /v1/jobs", s.jobs)
+	mux.HandleFunc("POST /v1/jobs", s.applyJob)
+	mux.HandleFunc("GET /v1/jobs/{id}/logs", s.logs)
 	return logging(mux)
+}
+
+func (s *Server) allocations(w http.ResponseWriter, r *http.Request) {
+	a, e := s.store.Allocations(r.PathValue("id"), r.Header.Get("X-PocketGrid-Node-Token"))
+	if e != nil {
+		http.Error(w, e.Error(), http.StatusUnauthorized)
+		return
+	}
+	writeJSON(w, http.StatusOK, a)
+}
+func (s *Server) report(w http.ResponseWriter, r *http.Request) {
+	var req protocol.AllocationReport
+	if !decode(w, r, &req) {
+		return
+	}
+	if e := s.store.Report(r.PathValue("id"), r.Header.Get("X-PocketGrid-Node-Token"), r.PathValue("allocation"), req); e != nil {
+		http.Error(w, e.Error(), http.StatusUnauthorized)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+func (s *Server) jobs(w http.ResponseWriter, r *http.Request) {
+	if !s.authorized(r, s.adminToken) {
+		http.Error(w, "invalid admin token", http.StatusUnauthorized)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.store.Jobs())
+}
+func (s *Server) applyJob(w http.ResponseWriter, r *http.Request) {
+	if !s.authorized(r, s.adminToken) {
+		http.Error(w, "invalid admin token", http.StatusUnauthorized)
+		return
+	}
+	var j protocol.JobSpec
+	if !decode(w, r, &j) {
+		return
+	}
+	out, e := s.store.ApplyJob(j)
+	if e != nil {
+		http.Error(w, e.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, http.StatusCreated, out)
+}
+func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
+	if !s.authorized(r, s.adminToken) {
+		http.Error(w, "invalid admin token", http.StatusUnauthorized)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"logs": s.store.Logs(r.PathValue("id"))})
 }
 
 func (s *Server) register(w http.ResponseWriter, r *http.Request) {

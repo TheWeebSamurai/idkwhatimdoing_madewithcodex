@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -85,11 +86,89 @@ func Run(configPath string, once bool) error {
 	for {
 		if err := heartbeat(c); err != nil {
 			fmt.Fprintf(os.Stderr, "heartbeat: %v\n", err)
+		} else {
+			_ = syncAllocations(c)
 		}
 		if once {
 			return nil
 		}
 		time.Sleep(c.interval())
+	}
+}
+
+var running = map[string]*exec.Cmd{}
+
+func syncAllocations(c Config) error {
+	req, e := http.NewRequest(http.MethodGet, c.ControllerURL+"/v1/nodes/"+c.NodeID+"/allocations", nil)
+	if e != nil {
+		return e
+	}
+	req.Header.Set("X-PocketGrid-Node-Token", c.NodeToken)
+	resp, e := (&http.Client{Timeout: 12 * time.Second}).Do(req)
+	if e != nil {
+		return e
+	}
+	defer resp.Body.Close()
+	var all []protocol.Allocation
+	if e = json.NewDecoder(resp.Body).Decode(&all); e != nil {
+		return e
+	}
+	wanted := map[string]protocol.Allocation{}
+	for _, a := range all {
+		wanted[a.ID] = a
+		if _, ok := running[a.ID]; !ok {
+			start(c, a)
+		}
+	}
+	for id, cmd := range running {
+		if _, ok := wanted[id]; !ok && cmd.Process != nil {
+			_ = cmd.Process.Kill()
+			delete(running, id)
+		}
+	}
+	return nil
+}
+func start(c Config, a protocol.Allocation) {
+	if len(a.Command) == 0 {
+		return
+	}
+	cmd := exec.Command(a.Command[0], a.Command[1:]...)
+	out, e := cmd.StdoutPipe()
+	if e != nil {
+		return
+	}
+	cmd.Stderr = cmd.Stdout
+	if e = cmd.Start(); e != nil {
+		report(c, a.ID, "error", e.Error()+"\n")
+		return
+	}
+	running[a.ID] = cmd
+	report(c, a.ID, "running", "")
+	go func() {
+		b, _ := io.ReadAll(out)
+		if len(b) > 0 {
+			report(c, a.ID, "running", string(b))
+		}
+		e := cmd.Wait()
+		delete(running, a.ID)
+		if e != nil {
+			report(c, a.ID, "exited", e.Error()+"\n")
+		} else {
+			report(c, a.ID, "exited", "")
+		}
+	}()
+}
+func report(c Config, id, status, line string) {
+	b, _ := json.Marshal(protocol.AllocationReport{Status: status, Log: line})
+	r, _ := http.NewRequest(http.MethodPost, c.ControllerURL+"/v1/nodes/"+c.NodeID+"/allocations/"+id+"/report", bytes.NewReader(b))
+	if r == nil {
+		return
+	}
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("X-PocketGrid-Node-Token", c.NodeToken)
+	resp, e := (&http.Client{Timeout: 12 * time.Second}).Do(r)
+	if e == nil {
+		resp.Body.Close()
 	}
 }
 

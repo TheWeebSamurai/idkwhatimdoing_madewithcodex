@@ -1,0 +1,6 @@
+{
+  "name": "hello-grid",
+  "command": ["sh", "-c", "while true; do echo hello from $(hostname) at $(date); sleep 30; done"],
+  "replicas": 1,
+  "selector": {"arch": "arm64"}
+}

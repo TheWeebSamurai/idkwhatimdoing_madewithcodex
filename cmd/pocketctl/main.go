@@ -28,9 +28,42 @@ func main() {
 		drain(os.Args[2:])
 	case "ready":
 		ready(os.Args[2:])
+	case "jobs":
+		jobs(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)
+	}
+}
+func jobs(args []string) {
+	if len(args) < 1 {
+		log.Fatal("usage: pocketctl jobs apply FILE.json|list|logs JOB_OR_ALLOCATION_ID")
+	}
+	switch args[0] {
+	case "apply":
+		fs, u, t := baseFlags("jobs apply")
+		_ = fs.Parse(args[1:])
+		if fs.NArg() != 1 {
+			log.Fatal("usage: pocketctl jobs apply FILE.json")
+		}
+		b, e := os.ReadFile(fs.Arg(0))
+		if e != nil {
+			log.Fatal(e)
+		}
+		fmt.Println(string(call(http.MethodPost, *u+"/v1/jobs", *t, b)))
+	case "list":
+		fs, u, t := baseFlags("jobs list")
+		_ = fs.Parse(args[1:])
+		fmt.Println(string(call(http.MethodGet, *u+"/v1/jobs", *t, nil)))
+	case "logs":
+		fs, u, t := baseFlags("jobs logs")
+		_ = fs.Parse(args[1:])
+		if fs.NArg() != 1 {
+			log.Fatal("usage: pocketctl jobs logs ID")
+		}
+		fmt.Println(string(call(http.MethodGet, *u+"/v1/jobs/"+fs.Arg(0)+"/logs", *t, nil)))
+	default:
+		log.Fatal("unknown jobs command")
 	}
 }
 
@@ -111,4 +144,4 @@ func call(method, url, token string, body []byte) []byte {
 	}
 	return out
 }
-func usage() { fmt.Fprintln(os.Stderr, "Usage: pocketctl nodes|drain|ready [flags]") }
+func usage() { fmt.Fprintln(os.Stderr, "Usage: pocketctl nodes|drain|ready|jobs [flags]") }

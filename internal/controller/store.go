@@ -21,17 +21,21 @@ type storedNode struct {
 }
 
 type diskState struct {
-	Nodes map[string]storedNode `json:"nodes"`
+	Nodes map[string]storedNode       `json:"nodes"`
+	Jobs  map[string]protocol.JobSpec `json:"jobs"`
+	Logs  map[string]string           `json:"logs"`
 }
 
 type Store struct {
 	mu    sync.RWMutex
 	path  string
 	nodes map[string]storedNode
+	jobs  map[string]protocol.JobSpec
+	logs  map[string]string
 }
 
 func Open(path string) (*Store, error) {
-	s := &Store{path: path, nodes: make(map[string]storedNode)}
+	s := &Store{path: path, nodes: make(map[string]storedNode), jobs: make(map[string]protocol.JobSpec), logs: make(map[string]string)}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -46,7 +50,119 @@ func Open(path string) (*Store, error) {
 	if d.Nodes != nil {
 		s.nodes = d.Nodes
 	}
+	if d.Jobs != nil {
+		s.jobs = d.Jobs
+	}
+	if d.Logs != nil {
+		s.logs = d.Logs
+	}
 	return s, nil
+}
+
+func (s *Store) ApplyJob(j protocol.JobSpec) (protocol.JobSpec, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if j.Name == "" || len(j.Command) == 0 {
+		return protocol.JobSpec{}, errors.New("name and command are required")
+	}
+	if j.Replicas < 1 {
+		j.Replicas = 1
+	}
+	if j.ID == "" {
+		id, err := randomHex(12)
+		if err != nil {
+			return protocol.JobSpec{}, err
+		}
+		j.ID = id
+		j.CreatedAt = time.Now().UTC()
+	}
+	s.jobs[j.ID] = j
+	return j, s.persistLocked()
+}
+func (s *Store) Jobs() []protocol.JobSpec {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]protocol.JobSpec, 0, len(s.jobs))
+	for _, j := range s.jobs {
+		out = append(out, j)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+func (s *Store) Allocations(nodeID, token string) ([]protocol.Allocation, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n, ok := s.nodes[nodeID]
+	if !ok || n.Token != token {
+		return nil, errors.New("unknown node or invalid node token")
+	}
+	if n.Node.State != protocol.StateReady {
+		return []protocol.Allocation{}, nil
+	}
+	out := []protocol.Allocation{}
+	used := 0
+	for _, id := range sortedJobIDs(s.jobs) {
+		j := s.jobs[id]
+		if !matches(n.Node.Labels, j.Selector) {
+			continue
+		}
+		for r := 0; r < j.Replicas; r++ {
+			if used%len(s.nodes) == 0 && r > 0 {
+			}
+			eligible := s.eligibleLocked(j)
+			if len(eligible) == 0 {
+				break
+			}
+			target := eligible[r%len(eligible)]
+			if target == nodeID {
+				out = append(out, protocol.Allocation{ID: j.ID + "-" + string(rune('0'+r)), JobID: j.ID, Name: j.Name, Command: j.Command})
+			}
+			used++
+		}
+	}
+	return out, nil
+}
+func (s *Store) Report(nodeID, token, allocationID string, r protocol.AllocationReport) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, ok := s.nodes[nodeID]
+	if !ok || n.Token != token {
+		return errors.New("unknown node or invalid node token")
+	}
+	if r.Log != "" {
+		s.logs[allocationID] += r.Log
+		if len(s.logs[allocationID]) > 65536 {
+			s.logs[allocationID] = s.logs[allocationID][len(s.logs[allocationID])-65536:]
+		}
+	}
+	return s.persistLocked()
+}
+func (s *Store) Logs(id string) string { s.mu.RLock(); defer s.mu.RUnlock(); return s.logs[id] }
+func (s *Store) eligibleLocked(j protocol.JobSpec) []string {
+	out := []string{}
+	for id, n := range s.nodes {
+		if n.Node.State == protocol.StateReady && matches(n.Node.Labels, j.Selector) {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+func matches(have, want map[string]string) bool {
+	for k, v := range want {
+		if have[k] != v {
+			return false
+		}
+	}
+	return true
+}
+func sortedJobIDs(jobs map[string]protocol.JobSpec) []string {
+	out := make([]string, 0, len(jobs))
+	for id := range jobs {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (s *Store) Register(name string, labels map[string]string) (protocol.Node, string, error) {
@@ -136,7 +252,7 @@ func (s *Store) persistLocked() error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(diskState{Nodes: s.nodes}, "", "  ")
+	b, err := json.MarshalIndent(diskState{Nodes: s.nodes, Jobs: s.jobs, Logs: s.logs}, "", "  ")
 	if err != nil {
 		return err
 	}
