@@ -15,10 +15,10 @@ cp /path/to/start-agent.sh ~/.termux/boot/pocketgrid-agent
 chmod 700 ~/.termux/boot/pocketgrid-agent
 ```
 
-To build all PocketGrid binaries into `dist/` on a regular Linux machine, run:
+To build all PocketGrid binaries and make them callable from any directory, run:
 
 ```sh
-./scripts/build.sh
+sh scripts/build.sh --install
 ```
 
 Disable Android battery optimization for Termux and Termux:API. The agent uses `termux-battery-status` and `termux-wifi-connectioninfo`; without Termux:API it deliberately reports incomplete health information. Keep the controller private (Tailscale is recommended) and do not expose its plaintext HTTP endpoint to the public internet.

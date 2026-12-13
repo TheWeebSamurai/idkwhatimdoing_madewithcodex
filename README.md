@@ -83,6 +83,6 @@ Cross-compile an Android ARM64 agent from a Go development machine with:
 GOOS=android GOARCH=arm64 go build -o pocket-agent ./cmd/agent
 ```
 
-Or use `./scripts/build.sh` to compile all binaries for the current platform. On Termux, `sh deploy/termux/install.sh` compiles the agent and installs `pocket-agent` to `$PREFIX/bin`, so it is immediately available on your PATH.
+Use `sh scripts/build.sh --install` to compile all binaries and install them on your PATH. On Termux this installs to `$PREFIX/bin`; on normal Linux it installs to `~/.local/bin` (and prints the one-line PATH setup if needed). `sh deploy/termux/install.sh` remains the phone-focused setup script and also enables the Termux:Boot launcher.
 
 There is intentionally no remote command execution yet. It belongs after mutual TLS, command allow-lists, audit logs, execution timeouts, and signed workload manifests are in place.
